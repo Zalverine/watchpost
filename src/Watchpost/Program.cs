@@ -1,4 +1,3 @@
-using Anthropic;
 using MassTransit;
 using OpenTelemetry.Trace;
 using Watchpost;
@@ -11,9 +10,17 @@ if (args is ["eval", ..])
     return;
 }
 
-if (args is ["redteam"])
+if (args is ["check" or "redteam", ..])
 {
-    await RedTeam.Run(new AgentOptions(), new AnthropicClient());
+    var options = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory).AddJsonFile("appsettings.json", true).AddEnvironmentVariables().Build().GetSection("Agents").Get<AgentOptions>() ?? new();
+    var ok = args switch
+    {
+        ["check"] => await Claude.Check(options, Claude.Client()),
+        ["redteam", "worst-case"] => await RedTeam.Run(new(), RedTeam.Gullible()) is not null,
+        ["redteam"] => await Claude.Check(options, Claude.Client()) && await RedTeam.Run(options, Claude.Client()!) is not null,
+        _ => false,
+    };
+    Environment.ExitCode = ok ? 0 : 1;
     return;
 }
 
@@ -34,7 +41,7 @@ services.AddHostedService(s => s.GetRequiredService<Simulator>());
 services.AddHostedService<Collector>();
 
 // The key comes only from the environment. Without one, the built-in rules answer for the agents.
-if (Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY") is { Length: > 0 }) services.AddSingleton(new AnthropicClient());
+if (Claude.Client() is { } claude) services.AddSingleton(claude).AddHostedService<KeyCheck>();
 
 services.AddMassTransit(x =>
 {

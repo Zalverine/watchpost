@@ -4,3 +4,7 @@ data/
 *.user
 .vs/
 .env
+node_modules/
+package-lock.json
+app.log
+app.err

@@ -1,0 +1,25 @@
+name: ci
+on: { push: { branches: [main] }, workflow_dispatch: }
+permissions: { contents: read }
+concurrency: { group: ci, cancel-in-progress: true }
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env: { DOTNET_CLI_TELEMETRY_OPTOUT: 1, DOTNET_NOLOGO: 1 }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet test
+      - name: Worst-case red team, no key needed
+        run: dotnet run --project src/Watchpost -- redteam worst-case
+      - name: Drive the demo in a real browser
+        shell: pwsh
+        run: |
+          npm install --no-save --prefix tests/browser playwright-core@1.57
+          $app = Start-Process dotnet -ArgumentList 'run','--no-build','--project','src/Watchpost' -PassThru -RedirectStandardOutput app.log -RedirectStandardError app.err
+          try { node tests/browser/demo.mjs; $code = $LASTEXITCODE } finally { Stop-Process $app -ErrorAction SilentlyContinue }
+          if ($code) { Get-Content app.log, app.err }
+          exit $code

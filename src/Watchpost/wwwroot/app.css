@@ -14,6 +14,7 @@ button.go { background: var(--go); border-color: var(--go); color: var(--go-ink)
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; padding: 18px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
 header h1 { font-size: 20px; } .now { flex: 1; min-width: 220px; }
 dl { display: flex; flex-wrap: wrap; gap: 4px 24px; } dt { font-size: 13px; color: var(--dim); } dd { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 15px; }
+.problem { padding: 10px 24px; background: color-mix(in srgb, var(--critical) 12%, var(--panel)); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .demo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--line); }
 .demo span { color: var(--dim); font-size: 14px; margin-right: 4px; } .demo button { padding: 4px 11px; font-size: 14px; }
 

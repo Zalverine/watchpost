@@ -17,12 +17,16 @@
     <p class="now">@(open == 0 ? "Nothing needs you." : open == 1 ? "1 incident needs your decision." : $"{open} incidents need your decision.")</p>
     <dl>
         <div><dt>Log events read</dt><dd>@Store.Events.ToString("N0")</dd></div>
-        <div><dt>Agents run on</dt><dd>@Agents.Mode</dd></div>
+        <div><dt>Agents run on</dt><dd>@(Agents.Problem is null ? Agents.Mode : Step.Rules)</dd></div>
         <div><dt>Firewall</dt><dd>@(Executor.DryRun ? "Dry run" : "Live")</dd></div>
         <div><dt>Blocked now</dt><dd>@blocks</dd></div>
     </dl>
 </header>
 
+@if (Agents.Problem is { } problem)
+{
+    <p class="problem" role="alert">The AI agents are not answering, so the built-in rules are. @problem</p>
+}
 @if (Simulator.On)
 {
     <section class="demo" aria-label="Demo controls">

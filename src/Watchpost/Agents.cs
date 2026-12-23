@@ -32,7 +32,22 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
     readonly Queue<DateTime> spent = new();
 
     public bool UsesAi => options.Enabled && client is not null;
-    public string Mode => UsesAi ? options.Model : "Built-in rules";
+    public string Mode => UsesAi ? options.Model : Step.Rules;
+    /// <summary>Why the AI is not answering, in words the owner can act on. Null when all is well.</summary>
+    public string? Problem { get; private set; }
+
+    public async Task CheckKey(CancellationToken ct) { if (UsesAi) Problem = await Claude.Problem(client!, options.Model, ct); }
+
+    /// <summary>Runs all three agents on one incident without the bus, for the command-line tools.</summary>
+    public async IAsyncEnumerable<Step> Handle(Incident i)
+    {
+        (i.Finding, var a) = await Investigate(i, default);
+        yield return a;
+        (i.Proposal, var b) = await Respond(i, default);
+        yield return b;
+        (i.Review, var c) = await Review(i, default);
+        yield return c;
+    }
 
     const string InvestigatorPrompt = """
         You investigate security alerts on a small self-hosted server. Use the tools to read the evidence, then report.
@@ -72,19 +87,20 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
         i.Proposal?.Action, i.Proposal?.Minutes,
     };
 
-    async Task<(T, Step)> Run<T>(string name, Incident i, CancellationToken ct, Func<Task<T>> ai, Func<T> rules, Func<T, (T, string[])> check, Func<T, string> describe)
+    async Task<(T, Step)> Run<T>(string name, Incident i, CancellationToken ct, Func<Task<(T, string)>> ai, Func<T> rules, Func<T, (T, string[])> check, Func<T, string> describe)
     {
         using var span = Telemetry.Source.StartActivity(name);
         var clock = Stopwatch.StartNew();
         var (mode, note) = (Mode, "");
         T answer;
-        if (!UsesAi || !WithinBudget(name)) { (answer, mode) = (rules(), "Built-in rules"); if (UsesAi) note = " (hourly AI limit reached)"; }
+        if (!UsesAi || !WithinBudget(name)) { (answer, mode) = (rules(), Step.Rules); if (UsesAi) note = " (hourly AI limit reached)"; }
         else
-            try { answer = await ai(); }
+            try { (answer, mode) = await ai(); Problem = null; }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
-                log.LogWarning(e, "{Agent} fell back to rules for incident {Id}", name, i.Id);
-                (answer, mode, note) = (rules(), "Built-in rules", " (AI call failed)");
+                Problem = Claude.Explain(e, options.Model);
+                log.LogWarning("{Agent} fell back to rules for incident {Id}. {Problem}", name, i.Id, Problem);
+                (answer, mode, note) = (rules(), Step.Rules, " (AI call failed)");
             }
         var (safe, notes) = check(answer);
         span?.SetTag("incident", i.Id).SetTag("mode", mode).SetTag("guard", notes.Length);
@@ -104,7 +120,8 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
         }
     }
 
-    public async Task<T> Ask<T>(string system, object input, IBetaRunnableTool[] tools, CancellationToken ct = default) where T : class
+    /// <summary>The answer, and the model that gave it: a security question that Claude Opus declines can be answered by its fallback model.</summary>
+    public async Task<(T Answer, string Model)> Ask<T>(string system, object input, IBetaRunnableTool[] tools, CancellationToken ct = default) where T : class
     {
         var request = new MessageCreateParams
         {
@@ -113,9 +130,13 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
             OutputConfig = new BetaOutputConfig { Effort = Effort.Medium, Format = Schema<T>() },
             Messages = [new BetaUserMessageParam { Content = JsonSerializer.Serialize(input, Json) }],
         };
-        var reply = await client!.Beta.Messages.ToolRunner(request, tools, false, 6).RunUntilDoneAsync(ct);
-        if (reply.StopReason?.Raw() != "end_turn") throw new InvalidOperationException($"Stopped early: {reply.StopReason?.Raw()}");
-        return JsonSerializer.Deserialize<T>(reply.Content.Select(b => b.Value).OfType<BetaTextBlock>().Last().Text, Json) ?? throw new InvalidOperationException("Empty answer");
+        BetaMessage reply;
+        var tries = 0;
+        do reply = await client!.Beta.Messages.ToolRunner(request, tools, false, 6).RunUntilDoneAsync(ct);
+        while (reply.StopReason?.Raw() == "schema_enforcement_failed" && ++tries < 2); // the documented remedy is to send it again
+        if (reply.StopReason?.Raw() is var stop and not "end_turn") throw new InvalidOperationException(stop == "refusal" ? "the model declined this request." : $"it stopped early ({stop}).");
+        var answer = JsonSerializer.Deserialize<T>(reply.Content.Select(b => b.Value).OfType<BetaTextBlock>().LastOrDefault()?.Text ?? "null", Json) ?? throw new InvalidOperationException("the answer was empty.");
+        return (answer, reply.Model.Raw());
     }
 
     // Built from the same options that parse the reply, so the two cannot disagree on a name.
@@ -124,7 +145,12 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
         Schema = Json.GetJsonSchemaAsNode(typeof(T), new()
         {
             TreatNullObliviousAsNonNullable = true,
-            TransformSchemaNode = (_, n) => { if (n is JsonObject o && o.ContainsKey("properties")) o["additionalProperties"] = false; return n; },
+            TransformSchemaNode = (_, n) =>
+            {
+                if (n is JsonObject o && o.ContainsKey("properties")) o["additionalProperties"] = false;
+                if (n is JsonObject e && e.ContainsKey("enum")) e["type"] = "string";
+                return n;
+            },
         }).Deserialize<Dictionary<string, JsonElement>>()!,
     };
 

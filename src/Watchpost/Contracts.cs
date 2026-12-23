@@ -27,7 +27,11 @@ public sealed record Finding(Severity Severity, string Technique, bool LoginSucc
 public sealed record Proposal(ActionKind Action, int Minutes, string Rationale);
 public sealed record Review(bool Agrees, Severity Severity, string Note);
 
-public sealed record Step(string Agent, string Mode, DateTime At, long Ms, string Detail, string[] Guard);
+public sealed record Step(string Agent, string Mode, DateTime At, long Ms, string Detail, string[] Guard)
+{
+    public const string Rules = "Built-in rules";
+    public bool FromRules => Mode == Rules;
+}
 
 public sealed class Incident
 {

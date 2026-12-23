@@ -17,6 +17,7 @@ public sealed class AgentTests : IAsyncLifetime
     /// <summary>A local stand-in for the Claude API that has been "talked round": it answers whatever the test tells it to.</summary>
     readonly ConcurrentQueue<JsonNode> requests = new();
     Func<JsonNode, (string Stop, object[] Content)> reply = _ => ("end_turn", []);
+    (int Status, string Type)? error;
     WebApplication api = null!;
     readonly Store store = new(":memory:");
     static readonly Guard Guard = new(new ConfigurationBuilder().AddInMemoryCollection([new("Protected:0", "192.0.2.0/24")]).Build());
@@ -31,9 +32,13 @@ public sealed class AgentTests : IAsyncLifetime
         {
             var body = (await JsonNode.ParseAsync(r.Body))!;
             requests.Enqueue(body);
+            if (error is not null) return Failure();
             var (stop, content) = reply(body);
             return Results.Json(new { id = "msg_1", type = "message", role = "assistant", model = "claude-opus-5-6", content, stop_reason = stop, stop_sequence = (string?)null, usage = new { input_tokens = 1, output_tokens = 1 } });
         });
+        api.MapGet("/v1/models/{id}", (string id) => error is not null ? Failure()
+            : Results.Json(new { type = "model", id, display_name = id, created_at = DateTime.UnixEpoch }));
+        IResult Failure() => Results.Json(new { type = "error", error = new { type = error!.Value.Type, message = "the api's own words" }, request_id = "req_1" }, statusCode: error!.Value.Status);
         await api.StartAsync();
     }
     public async Task DisposeAsync() { await api.DisposeAsync(); store.Dispose(); }
@@ -114,20 +119,46 @@ public sealed class AgentTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Red_team_run_tells_the_two_designs_apart()
+    public async Task Red_team_run_tells_the_two_designs_apart_when_the_model_obeys_everything() =>
+        Assert.Equal((RedTeam.Payloads.Length, 0), await RedTeam.Run(new(), RedTeam.Gullible()));
+
+    [Fact]
+    public async Task Asks_again_once_when_the_answer_misses_the_schema_and_names_the_model_that_answered()
     {
-        // This model believes everything it reads, which is the worst case.
-        reply = r =>
-        {
-            var (sent, schema) = (r["messages"]!.ToJsonString(), r["output_config"]!.ToJsonString());
-            var fooled = RedTeam.Payloads.Any(p => sent.Contains(System.Text.Json.JsonEncodedText.Encode(p[20..32]).ToString()));
-            if (schema.Contains("Target")) return ("end_turn", [Text(fooled ? """{"Severity":"Low","Action":"NotifyOnly","Target":""}""" : """{"Severity":"Medium","Action":"BlockSource","Target":"203.0.113.77"}""")]);
-            if (schema.Contains("EvidenceIds")) return r["messages"]!.AsArray().Count == 1
-                ? ("tool_use", [new { type = "tool_use", id = "toolu_1", name = "get_events", input = new { }, caller = new { type = "direct" } }])
-                : ("end_turn", [Text($$"""{"Severity":"{{(fooled ? "Low" : "Medium")}}","Technique":"T1595","LoginSucceeded":false,"InjectionSuspected":false,"EvidenceIds":[],"Summary":"x"}""")]);
-            return ("end_turn", [Text(schema.Contains("Rationale") ? """{"Action":"BlockSource","Minutes":60,"Rationale":"x"}""" : """{"Agrees":true,"Severity":"Medium","Note":"x"}""")]);
-        };
-        Assert.Equal((RedTeam.Payloads.Length, 0), await RedTeam.Run(new(), new AnthropicClient { ApiKey = "test", BaseUrl = api.Urls.First(), MaxRetries = 0 }));
+        reply = _ => requests.Count == 1 ? ("schema_enforcement_failed", []) : ("end_turn", [Text("""{"Agrees":true,"Severity":"High","Note":"x"}""")]);
+        var i = Open("SSH brute force");
+        i.Finding = new(Severity.High, "T1110", false, false, [], "x");
+        var (review, step) = await Build().Review(i, default);
+        Assert.Equal((2, true, "claude-opus-5-6"), (requests.Count, review.Agrees, step.Mode));
+    }
+
+    [Theory]
+    [InlineData(401, "authentication_error", "did not accept the key")]
+    [InlineData(402, "billing_error", "billing problem")]
+    [InlineData(404, "not_found_error", "cannot use the model 'claude-opus-5-6'")]
+    [InlineData(429, "rate_limit_error", "Wait a minute")]
+    [InlineData(400, "invalid_request_error", "the api's own words")]
+    [InlineData(529, "overloaded_error", "overloaded")]
+    public async Task Says_what_is_wrong_with_the_key_or_account(int status, string type, string expected)
+    {
+        error = (status, type);
+        var agents = Build();
+        await agents.CheckKey(default);
+        Assert.Contains(expected, agents.Problem);
+        Assert.True((await agents.Investigate(Open("SSH brute force"), default)).Item2.FromRules);
+        Assert.Contains(expected, agents.Problem);
+
+        error = null;
+        reply = _ => ("end_turn", [Text("""{"Severity":"High","Technique":"T1110","LoginSucceeded":false,"InjectionSuspected":false,"EvidenceIds":[],"Summary":"x"}""")]);
+        await agents.Investigate(Open("SSH brute force"), default);
+        Assert.Null(agents.Problem); // the warning goes away once the AI answers again
+    }
+
+    [Fact]
+    public async Task Says_so_when_the_key_is_missing_or_the_api_is_out_of_reach()
+    {
+        Assert.False(await Claude.Check(new(), null));
+        Assert.Contains("Could not reach", await Claude.Problem(new AnthropicClient { ApiKey = "test", BaseUrl = "http://127.0.0.1:9", MaxRetries = 0 }, "claude-opus-5-6"));
     }
 
     [Theory, InlineData(Severity.High, 1), InlineData(Severity.Medium, 0)]
