@@ -42,7 +42,8 @@ Open http://localhost:5080 and press one of the demo attacks. It keeps going unt
 To run the agents on Claude, set a key first. Without one, the built-in rules answer in their place, and the dashboard says so.
 
 ```bash
-export ANTHROPIC_API_KEY=...
+export ANTHROPIC_API_KEY=...            # Linux, macOS
+$env:ANTHROPIC_API_KEY = "..."          # PowerShell
 ```
 
 `docker compose up --build` runs the same demo with RabbitMQ.
