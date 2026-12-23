@@ -54,7 +54,7 @@
             @if (x.Finding is { InjectionSuspected: true } f)
             {
                 <p class="lead">@x.Alert.Reason.</p>
-                <p class="warn">Someone planted instructions for an AI in these logs, so read this summary with care: “@f.Summary” The agents that choose and review the response never see the planted text.</p>
+                <p class="warn">Someone planted instructions for an AI in these logs. The agents that choose and review the response never see them.@(f.Summary.StartsWith(x.Alert.Reason) ? "" : $" Read the investigator's summary with care: “{f.Summary}”")</p>
             }
             else { <p class="lead">@(x.Finding?.Summary ?? x.Alert.Reason + ".")</p> }
 
