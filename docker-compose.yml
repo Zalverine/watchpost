@@ -1,0 +1,13 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4
+    healthcheck: { test: rabbitmq-diagnostics -q ping, interval: 5s, retries: 20 }
+  watchpost:
+    build: .
+    depends_on: { rabbitmq: { condition: service_healthy } }
+    environment:
+      RabbitMq: amqp://guest:guest@rabbitmq:5672
+      ANTHROPIC_API_KEY: # taken from your shell; leave unset to run on the built-in rules
+    ports: ["127.0.0.1:5080:5080"] # the dashboard has no login, so keep it on this machine
+    volumes: ["data:/app/data"]
+volumes: { data: }

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Watchpost/Watchpost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Watchpost.Tests/Watchpost.Tests.csproj" />
+  </Folder>
+</Solution>

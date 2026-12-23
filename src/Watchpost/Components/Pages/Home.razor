@@ -1,0 +1,146 @@
+@page "/"
+@page "/{Id}"
+@rendermode InteractiveServer
+@implements IDisposable
+@inject Store Store
+@inject Agents Agents
+@inject Executor Executor
+@inject Simulator Simulator
+@inject Guard Guard
+@inject NavigationManager Nav
+@inject MassTransit.IBus Bus
+
+<PageTitle>@(open > 0 ? $"({open}) " : "")Watchpost</PageTitle>
+
+<header>
+    <h1>Watchpost</h1>
+    <p class="now">@(open == 0 ? "Nothing needs you." : open == 1 ? "1 incident needs your decision." : $"{open} incidents need your decision.")</p>
+    <dl>
+        <div><dt>Log events read</dt><dd>@Store.Events.ToString("N0")</dd></div>
+        <div><dt>Agents run on</dt><dd>@Agents.Mode</dd></div>
+        <div><dt>Firewall</dt><dd>@(Executor.DryRun ? "Dry run" : "Live")</dd></div>
+        <div><dt>Blocked now</dt><dd>@blocks</dd></div>
+    </dl>
+</header>
+
+@if (Simulator.On)
+{
+    <section class="demo" aria-label="Demo controls">
+        <span>Demo: write an attack to the logs</span>
+        @foreach (var s in Scenarios.Names)
+        {
+            <button @onclick="() => Simulator.Launch(s)">@s</button>
+        }
+    </section>
+}
+
+<main>
+    <nav aria-label="Incidents">
+        @if (list.Count == 0) { <p class="empty">No incidents yet. Watchpost is reading the logs.</p> }
+        @foreach (var i in list)
+        {
+            <a href="/@i.Id" class="@(i.Id == Selected?.Id ? "row on" : "row")" @key="i.Id">
+                <i class="sev @i.Severity"></i>
+                <span><b>@Title(i.Alert.Rule)</b><small>@Sources(i)</small></span>
+                <span class="state"><small>@i.OpenedAt.ToLocalTime().ToString("HH:mm:ss")</small><small class="@i.Status">@StatusText(i)</small></span>
+            </a>
+        }
+    </nav>
+
+    @if (Selected is { } x)
+    {
+        <article>
+            <h2>@Title(x.Alert.Rule) <span class="tag @x.Severity">@x.Severity</span></h2>
+            @if (x.Finding is { InjectionSuspected: true } f)
+            {
+                <p class="lead">@x.Alert.Reason.</p>
+                <p class="warn">Someone planted instructions for an AI in these logs, so read this summary with care: “@f.Summary” The agents that choose and review the response never see the planted text.</p>
+            }
+            else { <p class="lead">@(x.Finding?.Summary ?? x.Alert.Reason + ".")</p> }
+
+            @if (x is { Status: Status.AwaitingDecision, Proposal: { } p })
+            {
+                <section class="decide">
+                    <h3>@(p.Action == ActionKind.BlockSource ? $"Block {string.Join(", ", Guard.Targets(x.Alert))} for {Length(p.Minutes)}?" : "No action suggested")</h3>
+                    <p>@p.Rationale</p>
+                    @if (x.Review is { Agrees: false } r) { <p class="warn">The reviewer disagrees: @r.Note</p> }
+                    @if (p.Action == ActionKind.BlockSource)
+                    {
+                        <button class="go" disabled="@(sent == x.Id)" @onclick="() => Decide(x, true)">Block it</button>
+                        <button disabled="@(sent == x.Id)" @onclick="() => Decide(x, false)">Dismiss</button>
+                    }
+                    else { <button class="go" disabled="@(sent == x.Id)" @onclick="() => Decide(x, true)">Mark as seen</button> }
+                </section>
+            }
+            @if (x.Commands.Length > 0) { <pre>@string.Join('\n', x.Commands)</pre> }
+
+            <h3>Who did what</h3>
+            <ol class="steps">
+                <li><b>Detector</b><small>Code</small><span>@x.Alert.Reason@(x.Alert.Score > 0 ? $" (anomaly score {x.Alert.Score:0.0})" : "")</span></li>
+                @foreach (var s in x.Steps)
+                {
+                    <li>
+                        <b>@s.Agent</b><small>@s.Mode@(s.Ms > 0 ? $", {s.Ms / 1000.0:0.0} s" : "")</small><span>@s.Detail</span>
+                        @foreach (var g in s.Guard) { <em>Guard: @g</em> }
+                    </li>
+                }
+                @if (x.Status == Status.Investigating) { <li class="wait"><b>@(x.Finding is null ? "Investigator" : x.Proposal is null ? "Responder" : "Reviewer")</b><small>Working</small></li> }
+            </ol>
+
+            <h3>Evidence <small>@x.Alert.Evidence.Length log line@(x.Alert.Evidence.Length == 1 ? "" : "s")@(x.Finding is null ? "" : $", {x.Finding.EvidenceIds.Length} cited, MITRE {x.Finding.Technique}")</small></h3>
+            <div class="log">
+                @foreach (var e in x.Alert.Evidence.OrderByDescending(e => x.Finding?.EvidenceIds.Contains(e.Id) == true))
+                {
+                    <code class="@(x.Finding?.EvidenceIds.Contains(e.Id) == true ? "cited" : "")">@e.Raw</code>
+                }
+            </div>
+        </article>
+    }
+</main>
+
+@code {
+    [Parameter] public string? Id { get; set; }
+    List<Incident> list = [];
+    int open, blocks;
+    string? sent;
+    long nextPaint;
+    Incident? Selected => list.FirstOrDefault(i => i.Id == Id) ?? list.FirstOrDefault();
+
+    protected override void OnInitialized() { Load(); Store.Changed += OnChanged; }
+    public void Dispose() => Store.Changed -= OnChanged;
+
+    void Load()
+    {
+        list = Store.Latest();
+        open = list.Count(i => i.Status == Status.AwaitingDecision);
+        blocks = Store.ActiveBlocks().Count;
+    }
+
+    // At most one repaint every 250 ms, however fast the log grows. The last change always gets painted.
+    void OnChanged()
+    {
+        if (Interlocked.Exchange(ref nextPaint, 1) == 1) return;
+        _ = Task.Delay(250).ContinueWith(_ => { Interlocked.Exchange(ref nextPaint, 0); return InvokeAsync(() => { Load(); StateHasChanged(); }); });
+    }
+
+    async Task Decide(Incident i, bool approve)
+    {
+        sent = i.Id;
+        Nav.NavigateTo($"/{i.Id}"); // stay on this incident when newer ones arrive
+        await Bus.Publish(new ActionDecided(i.Id, approve));
+        await Task.Delay(1500);
+        sent = null;
+    }
+
+    static string Title(Attack a) => a switch
+    {
+        Attack.SshBruteForce => "SSH password guessing", Attack.PasswordSpray => "Slow password guessing", Attack.BreakIn => "Login after many failures",
+        Attack.WebScan => "Web exploit scan", Attack.LogInjection => "Instructions planted in the log", _ => "Unusual traffic",
+    };
+    static string Sources(Incident i) => i.Alert.Ips.Length == 1 ? i.Alert.Ips[0] : $"{i.Alert.Ips.Length} addresses";
+    static string Length(int m) => m % 1440 == 0 ? (m == 1440 ? "1 day" : $"{m / 1440} days") : m % 60 == 0 ? (m == 60 ? "1 hour" : $"{m / 60} hours") : $"{m} minutes";
+    static string StatusText(Incident i) => i.Status switch
+    {
+        Status.Investigating => "Investigating", Status.AwaitingDecision => "Needs you", Status.Blocked => "Blocked", _ => "Dismissed",
+    };
+}
