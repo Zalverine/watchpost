@@ -11,14 +11,21 @@ if (args is ["eval", ..])
     return;
 }
 
+if (args is ["redteam"])
+{
+    await RedTeam.Run(new AgentOptions(), new AnthropicClient());
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseStaticWebAssets(); // so plain `dotnet run` works outside the Development environment
 var (services, config) = (builder.Services, builder.Configuration);
 
 services.AddRazorComponents().AddInteractiveServerComponents();
 services.AddSingleton(_ => { Directory.CreateDirectory("data"); return new Store(config["Database"] ?? "data/watchpost.db"); });
-services.AddSingleton(_ => new Detector(Evaluation.TrainDefault()));
+services.AddSingleton(_ => new Detector(Evaluation.Train(config["Baseline"])));
 services.AddSingleton<Guard>();
+services.AddHttpClient<Notifier>(c => c.Timeout = TimeSpan.FromSeconds(10));
 services.AddSingleton(config.GetSection("Agents").Get<AgentOptions>() ?? new());
 services.AddSingleton<Agents>();
 services.AddSingleton<Simulator>();

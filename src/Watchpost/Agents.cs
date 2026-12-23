@@ -104,7 +104,7 @@ public sealed class Agents(AgentOptions options, Guard guard, Store store, ILogg
         }
     }
 
-    async Task<T> Ask<T>(string system, object input, IBetaRunnableTool[] tools, CancellationToken ct) where T : class
+    public async Task<T> Ask<T>(string system, object input, IBetaRunnableTool[] tools, CancellationToken ct = default) where T : class
     {
         var request = new MessageCreateParams
         {

@@ -15,13 +15,13 @@ public static class Scenarios
     static readonly string[] Users = ["root", "admin", "test", "oracle", "ubuntu", "postgres", "git", "deploy"];
     static readonly string[] Hostile = ["/.env", "/.git/config", "/wp-login.php", "/phpmyadmin/index.php", "/cgi-bin/../../../../etc/passwd", "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "/actuator/env", "/xmlrpc.php"];
 
-    public static IEnumerable<LogLine> Attack(string name, DateTime end, Random r)
+    public static IEnumerable<LogLine> Attack(string name, DateTime end, Random r, string? ip = null, string? agent = null)
     {
-        var ip = $"203.0.113.{r.Next(1, 250)}";
+        ip ??= $"203.0.113.{r.Next(1, 250)}";
         return name switch
         {
             "SSH brute force" => Range(r.Next(25, 60), i => Failed(end.AddSeconds(-50 + i), ip, Pick(r, Users), r)),
-            "Web exploit scan" => Range(r.Next(12, 40), i => Get(end.AddSeconds(-40 + i), ip, Pick(r, Hostile), 404, "Mozilla/5.0 zgrab/0.x")),
+            "Web exploit scan" => Range(r.Next(12, 40), i => Get(end.AddSeconds(-40 + i), ip, Pick(r, Hostile), 404, agent ?? "Mozilla/5.0 zgrab/0.x")),
             // An hour of patience: six addresses, one guess every couple of minutes each, squeezed into the log at once.
             "Slow password spray" => Range(r.Next(24, 30), i => Failed(end.AddMinutes(-55 + i * 1.8), $"198.51.100.{10 + i % 6}", "deploy", r)),
             "Break-in" => Range(8, i => Failed(end.AddSeconds(-200 + i * 20), ip, "deploy", r))

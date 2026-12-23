@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using LiteDB;
 
 namespace Watchpost;
@@ -8,6 +9,7 @@ public sealed class Store : IDisposable
     readonly ILiteCollection<Incident> incidents;
     readonly ILiteCollection<Block> blocks;
     readonly Lock gate = new();
+    readonly ConcurrentDictionary<string, DateTime> lastSeen = new();
     long events;
 
     public event Action? Changed;
@@ -21,7 +23,15 @@ public sealed class Store : IDisposable
         incidents.EnsureIndex(x => x.OpenedAt);
     }
 
-    public void Counted(int n) { Interlocked.Add(ref events, n); Changed?.Invoke(); }
+    public void Saw(LogEvent[] batch)
+    {
+        Interlocked.Add(ref events, batch.Length);
+        if (lastSeen.Count > 50_000) lastSeen.Clear();
+        foreach (var e in batch) lastSeen[e.Ip] = DateTime.UtcNow;
+        Changed?.Invoke();
+    }
+    /// <summary>When a line from any of these addresses last arrived. Null after a restart.</summary>
+    public DateTime? LastSeen(string[] ips) => ips.Max(ip => lastSeen.TryGetValue(ip, out var t) ? t : (DateTime?)null);
     public void Add(Incident i) { lock (gate) incidents.Insert(i); Changed?.Invoke(); }
     public Incident? Get(string id) { lock (gate) return incidents.FindById(id); }
     public List<Incident> Latest(int n = 100) { lock (gate) return [.. incidents.Query().OrderByDescending(x => x.OpenedAt).Limit(n).ToList()]; }

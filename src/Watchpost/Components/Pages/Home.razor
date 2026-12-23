@@ -72,6 +72,11 @@
                     else { <button class="go" disabled="@(sent == x.Id)" @onclick="() => Decide(x, true)">Mark as seen</button> }
                 </section>
             }
+            @if (Store.LastSeen(x.Alert.Ips) is { } seen)
+            {
+                var quiet = (int)(DateTime.UtcNow - seen).TotalSeconds;
+                <p class="pulse @(quiet < 10 ? "live" : "")">@(quiet < 10 ? "This source is still active." : $"Nothing from this source for {(quiet < 120 ? $"{quiet} seconds" : $"{quiet / 60} minutes")}.")</p>
+            }
             @if (x.Commands.Length > 0) { <pre>@string.Join('\n', x.Commands)</pre> }
 
             <h3>Who did what</h3>

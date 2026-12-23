@@ -6,6 +6,10 @@ public static class Evaluation
     public static AnomalyModel TrainDefault() =>
         AnomalyModel.Train(Detector.Windows(Parse(Scenarios.Normal(DateTime.UnixEpoch, TimeSpan.FromHours(6), new Random(1)))));
 
+    /// <summary>Learns from your own quiet days when given a web log, and from generated traffic otherwise.</summary>
+    public static AnomalyModel Train(string? webLog) => string.IsNullOrEmpty(webLog) ? TrainDefault()
+        : AnomalyModel.Train(Detector.Windows(File.ReadLines(webLog).Select(l => LogParser.Parse(l, Source.Web)).OfType<LogEvent>()));
+
     static IEnumerable<LogEvent> Parse(IEnumerable<LogLine> lines) =>
         lines.OrderBy(l => l.Time).Select(l => LogParser.Parse(l.Text, l.Source)).OfType<LogEvent>();
 

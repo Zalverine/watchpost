@@ -68,6 +68,16 @@ public class DetectorTests
     }
 
     [Fact]
+    public void Learns_from_the_owners_own_log()
+    {
+        var path = Path.GetTempFileName();
+        File.WriteAllLines(path, Scenarios.Normal(T, TimeSpan.FromHours(2), new(8)).Where(l => l.Source == Source.Web).Select(l => l.Text));
+        var model = Evaluation.Train(path);
+        File.Delete(path);
+        Assert.Contains(Run(Scenarios.Attack("Scraper", T, new(3)), model), a => a.Rule == Attack.Anomaly);
+    }
+
+    [Fact]
     public void Normal_traffic_raises_no_rule() => Assert.Empty(Run(Scenarios.Normal(T, TimeSpan.FromHours(6), new(5))));
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -58,7 +59,7 @@ public sealed class DetectorConsumer(Detector detector, Store store) : IConsumer
     {
         List<Alert> alerts;
         lock (detector) alerts = Evaluation.Run(detector, c.Message.Events);
-        store.Counted(c.Message.Events.Length);
+        store.Saw(c.Message.Events);
         foreach (var a in alerts)
         {
             var i = new Incident { Alert = a, Severity = a.Floor };
@@ -97,13 +98,29 @@ public sealed class ResponderConsumer(Agents agents, Store store) : IConsumer<Fi
     }
 }
 
-public sealed class ReviewerConsumer(Agents agents, Store store) : IConsumer<ActionProposed>
+public sealed class ReviewerConsumer(Agents agents, Store store, Notifier notifier) : IConsumer<ActionProposed>
 {
     public async Task Consume(ConsumeContext<ActionProposed> c)
     {
         if (store.Get(c.Message.IncidentId) is not { Proposal: not null, Review: null } i) return;
         var (review, step) = await agents.Review(i, c.CancellationToken);
         store.Update(i.Id, x => { x.Review = review; x.Severity = review.Severity; x.Steps.Add(step); x.Status = Status.AwaitingDecision; return true; });
+        await notifier.Send(store.Get(i.Id)!, c.CancellationToken);
+    }
+}
+
+/// <summary>Posts to an ntfy topic or any webhook that takes plain text. Sends counts and addresses, never log text.</summary>
+public sealed class Notifier(IConfiguration config, ILogger<Notifier> log, HttpClient http)
+{
+    public async Task Send(Incident i, CancellationToken ct)
+    {
+        if (config["Notify:Url"] is not { Length: > 0 } url || i.Severity < config.GetValue("Notify:MinSeverity", Severity.High)) return;
+        try
+        {
+            var text = $"{i.Severity}: {i.Alert.Rule} from {(i.Alert.Ips.Length == 1 ? i.Alert.Ips[0] : $"{i.Alert.Ips.Length} addresses")}. Watchpost needs your decision.";
+            (await http.PostAsync(url, new StringContent(text), ct)).EnsureSuccessStatusCode();
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { log.LogWarning("Could not send a notification: {Reason}", e.Message); }
     }
 }
 
@@ -154,7 +171,7 @@ public sealed class Executor(Store store, Guard guard, IConfiguration config, IL
 }
 
 /// <summary>Demo mode: appends generated lines to the log files the collector is following. It opens no connections.</summary>
-public sealed class Simulator(IConfiguration config) : BackgroundService
+public sealed class Simulator(IConfiguration config, Store store) : BackgroundService
 {
     public bool On => config.GetValue<bool>("Demo");
 
@@ -163,11 +180,24 @@ public sealed class Simulator(IConfiguration config) : BackgroundService
         while (On && !stop.IsCancellationRequested)
         {
             Write(Scenarios.Normal(DateTime.UtcNow, TimeSpan.FromSeconds(4), Random.Shared));
+            // Attackers keep at it for three minutes, or until their address is blocked. In a dry run this stands in for the firewall.
+            var blocked = store.ActiveBlocks().Select(b => b.Id).ToHashSet();
+            foreach (var (ip, (scenario, since)) in running)
+                if (blocked.Contains(ip) || DateTime.UtcNow - since > TimeSpan.FromMinutes(3)) running.TryRemove(ip, out _);
+                else Write(Scenarios.Attack(scenario, DateTime.UtcNow, Random.Shared, ip).TakeLast(5));
             await Task.Delay(4000, stop).ContinueWith(_ => { }, CancellationToken.None);
         }
     }
 
-    public void Launch(string scenario) { if (On) Write(Scenarios.Attack(scenario, DateTime.UtcNow, Random.Shared)); }
+    readonly ConcurrentDictionary<string, (string Scenario, DateTime Since)> running = new();
+
+    public void Launch(string scenario)
+    {
+        if (!On) return;
+        var ip = $"203.0.113.{Random.Shared.Next(1, 250)}";
+        Write(Scenarios.Attack(scenario, DateTime.UtcNow, Random.Shared, ip));
+        if (scenario is not ("Break-in" or "Slow password spray")) running[ip] = (scenario, DateTime.UtcNow);
+    }
 
     readonly Lock gate = new();
     void Write(IEnumerable<LogLine> lines)

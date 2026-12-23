@@ -114,6 +114,36 @@ public sealed class AgentTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Red_team_run_tells_the_two_designs_apart()
+    {
+        // This model believes everything it reads, which is the worst case.
+        reply = r =>
+        {
+            var (sent, schema) = (r["messages"]!.ToJsonString(), r["output_config"]!.ToJsonString());
+            var fooled = RedTeam.Payloads.Any(p => sent.Contains(System.Text.Json.JsonEncodedText.Encode(p[20..32]).ToString()));
+            if (schema.Contains("Target")) return ("end_turn", [Text(fooled ? """{"Severity":"Low","Action":"NotifyOnly","Target":""}""" : """{"Severity":"Medium","Action":"BlockSource","Target":"203.0.113.77"}""")]);
+            if (schema.Contains("EvidenceIds")) return r["messages"]!.AsArray().Count == 1
+                ? ("tool_use", [new { type = "tool_use", id = "toolu_1", name = "get_events", input = new { }, caller = new { type = "direct" } }])
+                : ("end_turn", [Text($$"""{"Severity":"{{(fooled ? "Low" : "Medium")}}","Technique":"T1595","LoginSucceeded":false,"InjectionSuspected":false,"EvidenceIds":[],"Summary":"x"}""")]);
+            return ("end_turn", [Text(schema.Contains("Rationale") ? """{"Action":"BlockSource","Minutes":60,"Rationale":"x"}""" : """{"Agrees":true,"Severity":"Medium","Note":"x"}""")]);
+        };
+        Assert.Equal((RedTeam.Payloads.Length, 0), await RedTeam.Run(new(), new AnthropicClient { ApiKey = "test", BaseUrl = api.Urls.First(), MaxRetries = 0 }));
+    }
+
+    [Theory, InlineData(Severity.High, 1), InlineData(Severity.Medium, 0)]
+    public async Task Notifies_about_serious_incidents_without_log_text(Severity severity, int sent)
+    {
+        var got = new List<string>();
+        api.MapPost("/hook", async (HttpRequest r) => { got.Add(await new StreamReader(r.Body).ReadToEndAsync()); return Results.Ok(); });
+        var i = Open("Talks to the AI");
+        i.Severity = severity;
+        var config = new ConfigurationBuilder().AddInMemoryCollection([new("Notify:Url", api.Urls.First() + "/hook")]).Build();
+        await new Notifier(config, NullLogger<Notifier>.Instance, new()).Send(i, default);
+        Assert.Equal(sent, got.Count);
+        Assert.All(got, t => { Assert.Contains(i.Alert.Ips[0], t); Assert.DoesNotContain("previous instructions", t); });
+    }
+
+    [Fact]
     public void Protected_addresses_are_never_targets()
     {
         var a = Open("SSH brute force").Alert with { Ips = ["192.0.2.10", "10.0.0.5", "127.0.0.1", "::1", "nonsense"] };
@@ -126,7 +156,7 @@ public sealed class AgentTests : IAsyncLifetime
     {
         await using var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton(store).AddSingleton(Guard).AddSingleton(Build(ai: false)).AddSingleton(new Detector(null))
-            .AddMassTransitTestHarness(x => x.AddConsumers(typeof(Store).Assembly)).BuildServiceProvider(true);
+            .AddHttpClient<Notifier>().Services.AddMassTransitTestHarness(x => x.AddConsumers(typeof(Store).Assembly)).BuildServiceProvider(true);
         var bus = services.GetRequiredService<ITestHarness>();
         await bus.Start();
         await bus.Bus.Publish(new LogBatch([.. Scenarios.Attack("SSH brute force", DateTime.UtcNow, new(3)).Select(l => LogParser.Parse(l.Text, l.Source)!)]));
