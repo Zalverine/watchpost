@@ -1,7 +1,8 @@
 services:
   rabbitmq:
     image: rabbitmq:4
-    healthcheck: { test: rabbitmq-diagnostics -q ping, interval: 5s, retries: 20 }
+    # Not rabbitmq-diagnostics: run too early, it creates the Erlang cookie as root and the server then exits.
+    healthcheck: { test: ["CMD", "bash", "-c", "</dev/tcp/127.0.0.1/5672"], interval: 3s, retries: 40 }
   watchpost:
     build: .
     depends_on: { rabbitmq: { condition: service_healthy } }
