@@ -1,5 +1,6 @@
 using Microsoft.ML;
 using Microsoft.ML.Data;
+using Microsoft.ML.Trainers;
 
 namespace Watchpost;
 
@@ -25,7 +26,7 @@ public sealed class AnomalyModel
         if (rows.Count < 100) throw new InvalidOperationException($"Need at least 100 busy one-minute windows to train, got {rows.Count}.");
         var split = ml.Data.TrainTestSplit(ml.Data.LoadFromEnumerable(rows), 0.3, seed: seed);
         var model = ml.Transforms.NormalizeMeanVariance("Features", fixZero: false)
-            .Append(ml.Clustering.Trainers.KMeans(numberOfClusters: 6)).Fit(split.TrainSet);
+            .Append(ml.Clustering.Trainers.KMeans(new KMeansTrainer.Options { NumberOfClusters = 6, NumberOfThreads = 1 })).Fit(split.TrainSet);
         var held = ml.Data.CreateEnumerable<Output>(model.Transform(split.TestSet), false).Select(o => Math.Sqrt(o.Distances.Min())).Order().ToList();
         return new(ml.Model.CreatePredictionEngine<Row, Output>(model), held[(int)(held.Count * 0.999)] * 1.4);
     }
