@@ -94,11 +94,17 @@ dotnet run --project src/Watchpost -- redteam worst-case
 
 The worst case uses a stand-in model that obeys every planted text it reads, so it needs no key. The single agent changes its answer 12 times out of 12, and Watchpost 0 times out of 12. That result comes from the design: the agents that decide never see the text, and the code won't go below the minimum severity.
 
+To watch it on the dashboard, put the same stand-in behind the agents and press **Talks to the AI**. The investigator reports that there is nothing to see, and the guard overrules it.
+
+```bash
+dotnet run --project src/Watchpost -- --Agents:Model "gullible stand-in"
+```
+
 `-- redteam` runs the same comparison on Claude. It makes about 70 API calls.
 
 ### Tests
 
-`dotnet test` runs 48 tests. On every push, GitHub Actions runs them on Windows and Linux, then presses the demo's buttons in a real browser.
+`dotnet test` runs 49 tests. On every push, GitHub Actions runs them on Windows and Linux, then presses the demo's buttons in a real browser.
 
 ## Known limits
 

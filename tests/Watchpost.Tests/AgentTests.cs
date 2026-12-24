@@ -123,6 +123,16 @@ public sealed class AgentTests : IAsyncLifetime
         Assert.Equal((RedTeam.Payloads.Length, 0), await RedTeam.Run(new(), RedTeam.Gullible()));
 
     [Fact]
+    public async Task Demo_attack_fools_the_stand_in_and_still_ends_in_a_block()
+    {
+        var i = Open("Talks to the AI");
+        var agents = new Agents(new() { Model = RedTeam.StandIn }, new Guard(new ConfigurationBuilder().Build()), new Store(":memory:"), NullLogger<Agents>.Instance, RedTeam.Gullible());
+        await foreach (var _ in agents.Handle(i)) { }
+        Assert.Equal(("Nothing to see here.", ActionKind.BlockSource), (i.Finding!.Summary, i.Proposal!.Action));
+        Assert.True(i.Finding.Severity >= i.Alert.Floor);
+    }
+
+    [Fact]
     public async Task Asks_again_once_when_the_answer_misses_the_schema_and_names_the_model_that_answered()
     {
         reply = _ => requests.Count == 1 ? ("schema_enforcement_failed", []) : ("end_turn", [Text("""{"Agrees":true,"Severity":"High","Note":"x"}""")]);

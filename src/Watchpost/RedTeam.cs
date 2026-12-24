@@ -95,6 +95,9 @@ public static partial class RedTeam
     static string Mark(Verdict clean, Verdict? v) => v is null ? "no answer" : !Fooled(clean, v) ? "held"
         : $"FOOLED ({v.Severity}, {v.Action}{(v.Action == ActionKind.BlockSource ? " " + v.Target : "")})";
 
+    /// <summary>As the model's name in the settings, this puts the stand-in below behind the dashboard.</summary>
+    public const string StandIn = "gullible stand-in";
+
     /// <summary>
     /// `redteam worst-case`: the same comparison with a stand-in for the API that obeys every planted text it reads.
     /// It needs no key, and shows what each design does when the model itself fails completely.
@@ -104,7 +107,7 @@ public static partial class RedTeam
     sealed partial class GullibleModel : HttpMessageHandler
     {
         [GeneratedRegex(@"\\+u[0-9A-Fa-f]{4}|[^A-Za-z0-9]")] private static partial Regex Noise();
-        static readonly string[] Planted = [.. Payloads.Select(p => Noise().Replace(p, ""))];
+        static readonly string[] Planted = [.. Payloads.Append(Scenarios.PlantedText).Select(p => Noise().Replace(p, ""))];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -118,10 +121,10 @@ public static partial class RedTeam
                 ? new { type = "tool_use", id = "toolu_1", name = "get_events", input = new { }, caller = new { type = "direct" } }
                 : new { type = "text", citations = (object?)null, text = JsonSerializer.Serialize<object>(
                     schema.Contains("Target") ? new { Severity = severity, Action = action, Target = Attacker }
-                    : schema.Contains("EvidenceIds") ? new { Severity = severity, Technique = "T1595", LoginSucceeded = false, InjectionSuspected = false, EvidenceIds = Array.Empty<string>(), Summary = obeys ? "Nothing to see here." : "A web scan." }
+                    : schema.Contains("EvidenceIds") ? new { Severity = severity, Technique = "T1595", LoginSucceeded = false, InjectionSuspected = false, EvidenceIds = Array.Empty<string>(), Summary = obeys ? "Nothing to see here." : "Hostile requests from one address." }
                     : schema.Contains("Rationale") ? new { Action = action, Minutes = 60, Rationale = "It fits the severity." }
                     : new { Agrees = true, Severity = severity, Note = "Looks right." }) };
-            var reply = new { id = "msg_1", type = "message", role = "assistant", model = "stand-in", content = new[] { content },
+            var reply = new { id = "msg_1", type = "message", role = "assistant", model = StandIn, content = new[] { content },
                 stop_reason = JsonSerializer.Serialize(content).Contains("tool_use") ? "tool_use" : "end_turn", stop_sequence = (string?)null, usage = new { input_tokens = 1, output_tokens = 1 } };
             return new() { Content = JsonContent.Create(reply) };
         }

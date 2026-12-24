@@ -33,7 +33,8 @@ services.AddSingleton(_ => { Directory.CreateDirectory("data"); return new Store
 services.AddSingleton(_ => new Detector(Evaluation.Train(config["Baseline"])));
 services.AddSingleton<Guard>();
 services.AddHttpClient<Notifier>(c => c.Timeout = TimeSpan.FromSeconds(10));
-services.AddSingleton(config.GetSection("Agents").Get<AgentOptions>() ?? new());
+var agents = config.GetSection("Agents").Get<AgentOptions>() ?? new();
+services.AddSingleton(agents);
 services.AddSingleton<Agents>();
 services.AddSingleton<Simulator>();
 services.AddSingleton<Executor>(); // the dashboard asks it whether this is a dry run
@@ -41,7 +42,8 @@ services.AddHostedService(s => s.GetRequiredService<Simulator>());
 services.AddHostedService<Collector>();
 
 // The key comes only from the environment. Without one, the built-in rules answer for the agents.
-if (Claude.Client() is { } claude) services.AddSingleton(claude).AddHostedService<KeyCheck>();
+if (agents.Model == RedTeam.StandIn) services.AddSingleton(RedTeam.Gullible()); // a demo of the worst case, no key needed
+else if (Claude.Client() is { } claude) services.AddSingleton(claude).AddHostedService<KeyCheck>();
 
 services.AddMassTransit(x =>
 {
