@@ -6,7 +6,7 @@ public class ParserTests
     static LogEvent? Ssh(string s) => LogParser.Parse(s, Source.Ssh, new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Local));
 
     [Theory]
-    [InlineData("Dec 10 06:55:48 LabSZ sshd[24200]: Failed password for invalid user webmaster from 173.234.31.186 port 38926 ssh2", EventKind.LoginFailed, "webmaster", "173.234.31.186")]
+    [InlineData("Dec 10 06:55:48 LabSZ sshd[24200]: Failed password for invalid user webmaster from 203.0.113.86 port 38926 ssh2", EventKind.LoginFailed, "webmaster", "203.0.113.86")]
     [InlineData("2026-12-23T06:14:55.123456+05:30 homelab sshd-session[99]: Failed password for root from 2001:db8::1 port 22 ssh2", EventKind.LoginFailed, "root", "2001:db8::1")]
     [InlineData("2026-12-23T06:14:55Z homelab sshd[9]: Accepted publickey for zal from 192.0.2.10 port 50122 ssh2: ED25519 SHA256:abc", EventKind.LoginOk, "zal", "192.0.2.10")]
     public void Reads_ssh_lines(string line, EventKind kind, string user, string ip) =>

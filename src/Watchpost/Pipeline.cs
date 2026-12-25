@@ -173,7 +173,8 @@ public sealed class Executor(Store store, Guard guard, IConfiguration config, IL
 /// <summary>Demo mode: appends generated lines to the log files the collector is following. It opens no connections.</summary>
 public sealed class Simulator(IConfiguration config, Store store) : BackgroundService
 {
-    public bool On => config.GetValue<bool>("Demo");
+    /// <summary>Never on a real server's logs, even if someone names them and forgets to turn the demo off.</summary>
+    public bool On => config.GetValue<bool>("Demo") && new[] { "Logs:Ssh", "Logs:Web" }.All(k => config[k]?.StartsWith("data/") == true);
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
